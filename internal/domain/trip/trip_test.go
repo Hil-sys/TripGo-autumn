@@ -255,3 +255,89 @@ func TestValidationError_Error(t *testing.T) {
 
 	assert.Equal(t, `invalid field "price": cannot be negative`, err.Error())
 }
+
+func TestTrip_CanAddPosition(t *testing.T) {
+	t.Parallel()
+
+	assert.NoError(t, (&trip.Trip{Status: trip.StatusActive}).CanAddPosition())
+	assert.ErrorIs(t, (&trip.Trip{Status: trip.StatusCompleted}).CanAddPosition(), trip.ErrTripCompleted)
+}
+
+func TestValidatePosition(t *testing.T) {
+	t.Parallel()
+
+	validTripID := uuid.New()
+	now := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name          string
+		tripID        uuid.UUID
+		coords        trip.Point
+		recordedAt    time.Time
+		expectedField string
+	}{
+		{
+			name:       "valid position",
+			tripID:     validTripID,
+			coords:     trip.Point{Latitude: 59.93, Longitude: 30.33},
+			recordedAt: now.Add(-10 * time.Second),
+		},
+		{
+			name:       "valid: slightly in future within 1 minute",
+			tripID:     validTripID,
+			coords:     trip.Point{Latitude: 0, Longitude: 0},
+			recordedAt: now.Add(30 * time.Second),
+		},
+		{
+			name:          "invalid: nil trip id",
+			tripID:        uuid.Nil,
+			coords:        trip.Point{Latitude: 59.93, Longitude: 30.33},
+			recordedAt:    now,
+			expectedField: "trip_id",
+		},
+		{
+			name:          "invalid: latitude > 90",
+			tripID:        validTripID,
+			coords:        trip.Point{Latitude: 90.1, Longitude: 30.33},
+			recordedAt:    now,
+			expectedField: "coordinates",
+		},
+		{
+			name:          "invalid: longitude < -180",
+			tripID:        validTripID,
+			coords:        trip.Point{Latitude: 59.93, Longitude: -180.1},
+			recordedAt:    now,
+			expectedField: "coordinates",
+		},
+		{
+			name:          "invalid: zero recorded_at",
+			tripID:        validTripID,
+			coords:        trip.Point{Latitude: 59.93, Longitude: 30.33},
+			recordedAt:    time.Time{},
+			expectedField: "recorded_at",
+		},
+		{
+			name:          "invalid: recorded_at > 1 minute in future",
+			tripID:        validTripID,
+			coords:        trip.Point{Latitude: 59.93, Longitude: 30.33},
+			recordedAt:    now.Add(61 * time.Second),
+			expectedField: "recorded_at",
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := trip.ValidatePosition(tt.tripID, tt.coords, tt.recordedAt, now)
+			if tt.expectedField == "" {
+				assert.NoError(t, err)
+			} else {
+				var valErr trip.ValidationError
+				require.ErrorAs(t, err, &valErr)
+				assert.Equal(t, tt.expectedField, valErr.Field)
+			}
+		})
+	}
+}
