@@ -22,16 +22,20 @@ import (
 	"github.com/Hil-sys/TripGo-autumn/internal/http/domainerror"
 	"github.com/Hil-sys/TripGo-autumn/internal/http/middleware"
 	systemhandler "github.com/Hil-sys/TripGo-autumn/internal/http/system"
+	addposhandler "github.com/Hil-sys/TripGo-autumn/internal/http/trip/addposition"
 	createhandler "github.com/Hil-sys/TripGo-autumn/internal/http/trip/create"
 	finishhandler "github.com/Hil-sys/TripGo-autumn/internal/http/trip/finish"
 	gethandler "github.com/Hil-sys/TripGo-autumn/internal/http/trip/get"
+	listposhandler "github.com/Hil-sys/TripGo-autumn/internal/http/trip/listpositions"
 	"github.com/Hil-sys/TripGo-autumn/internal/infra/postgres"
 	"github.com/Hil-sys/TripGo-autumn/internal/infra/postgres/transaction"
 	"github.com/Hil-sys/TripGo-autumn/internal/infra/telemetry"
 	triprepo "github.com/Hil-sys/TripGo-autumn/internal/repository/trip"
+	addposuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/addposition"
 	createuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/create"
 	finishuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/finish"
 	getuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/get"
+	listposuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/listpositions"
 )
 
 const serviceName = "trip-service"
@@ -96,12 +100,16 @@ func run() error {
 	createUseCase := createuc.New(repo, txManager, logger)
 	getUseCase := getuc.New(repo)
 	finishUseCase := finishuc.New(repo, txManager, logger)
+	addPosUseCase := addposuc.New(repo, txManager, nil)
+	listPosUseCase := listposuc.New(repo)
 
 	// 5. HTTP-обработчики и адаптер ServerInterface
 	serverAdapter := httpserver.NewServer(
 		createhandler.NewHandler(createUseCase, metrics, logger),
 		gethandler.NewHandler(getUseCase, logger),
 		finishhandler.NewHandler(finishUseCase, metrics, logger),
+		addposhandler.NewHandler(addPosUseCase, nil, logger),
+		listposhandler.NewHandler(listPosUseCase, logger),
 		systemhandler.NewHandler(repo),
 	)
 
