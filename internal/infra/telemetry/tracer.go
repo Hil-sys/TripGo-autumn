@@ -10,9 +10,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
 )
 
 func samplerFromEnv() sdktrace.Sampler {
@@ -37,18 +35,16 @@ func samplerFromEnv() sdktrace.Sampler {
 		return sdktrace.ParentBased(sdktrace.NeverSample())
 	case "parentbased_traceidratio":
 		return sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio()))
-	default: // "always_on" или пусто
+	default:
 		return sdktrace.AlwaysSample()
 	}
 }
 
-// InitTracer инициализирует OpenTelemetry TracerProvider через OTLP HTTP-экспортер.
-func InitTracer(ctx context.Context, endpoint, serviceName string) (func(context.Context) error, error) {
+func InitTracer(ctx context.Context, endpoint, serviceName, serviceVersion, deploymentEnv string) (func(context.Context) error, error) {
 	if endpoint == "" {
 		return func(context.Context) error { return nil }, nil
 	}
 
-	// Отрезаем схемы http:// и https://, так как WithEndpoint ожидает чистый host:port
 	hostPort := strings.TrimPrefix(endpoint, "http://")
 	hostPort = strings.TrimPrefix(hostPort, "https://")
 	hostPort = strings.TrimRight(hostPort, "/")
@@ -62,12 +58,7 @@ func InitTracer(ctx context.Context, endpoint, serviceName string) (func(context
 		return nil, fmt.Errorf("create otlp http trace exporter: %w", err)
 	}
 
-	res, err := resource.New(
-		ctx,
-		resource.WithAttributes(
-			semconv.ServiceNameKey.String(serviceName),
-		),
-	)
+	res, err := newResource(ctx, serviceName, serviceVersion, deploymentEnv)
 	if err != nil {
 		return nil, fmt.Errorf("create otel resource: %w", err)
 	}
