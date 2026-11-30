@@ -8,10 +8,13 @@ import (
 )
 
 type Config struct {
-	LogLevel     string
-	OtelEndpoint string
-	HTTP         HTTPConfig
-	Database     DatabaseConfig
+	LogLevel              string
+	OtelEndpoint          string
+	DeploymentEnvironment string
+	HTTP                  HTTPConfig
+	Database              DatabaseConfig
+	Positions             PositionsConfig
+	Push                  PushConfig
 }
 
 type HTTPConfig struct {
@@ -30,6 +33,18 @@ type DatabaseConfig struct {
 	ConnectTimeout  time.Duration
 	QueryTimeout    time.Duration
 	MaxConnLifetime time.Duration
+}
+
+type PositionsConfig struct {
+	CheckInterval time.Duration
+	StaleAfter    time.Duration
+	Workers       int
+	QueueSize     int
+}
+
+type PushConfig struct {
+	HTTPURL        string
+	RequestTimeout time.Duration
 }
 
 func Load() (*Config, error) {
@@ -81,14 +96,49 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	checkInterval, err := getEnvDuration("POSITION_CHECK_INTERVAL", 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if checkInterval <= 0 {
+		return nil, fmt.Errorf("POSITION_CHECK_INTERVAL must be positive")
+	}
+
+	staleAfter, err := getEnvDuration("POSITION_STALE_AFTER", 60*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if staleAfter <= 0 {
+		return nil, fmt.Errorf("POSITION_STALE_AFTER must be positive")
+	}
+
+	workers, err := getEnvPositiveInt("POSITION_WORKERS", 4)
+	if err != nil {
+		return nil, err
+	}
+
+	queueSize, err := getEnvPositiveInt("POSITION_QUEUE_SIZE", 100)
+	if err != nil {
+		return nil, err
+	}
+
+	pushTimeout, err := getEnvDuration("PUSH_REQUEST_TIMEOUT", time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if pushTimeout <= 0 {
+		return nil, fmt.Errorf("PUSH_REQUEST_TIMEOUT must be positive")
+	}
+
 	otelEndpoint := getEnvWithDefault("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	if otelEndpoint == "" {
 		otelEndpoint = os.Getenv("OTEL_ENDPOINT")
 	}
 
 	return &Config{
-		LogLevel:     getEnvWithDefault("LOG_LEVEL", "info"),
-		OtelEndpoint: otelEndpoint,
+		LogLevel:              getEnvWithDefault("LOG_LEVEL", "info"),
+		OtelEndpoint:          otelEndpoint,
+		DeploymentEnvironment: getEnvWithDefault("DEPLOYMENT_ENVIRONMENT", "local"),
 		HTTP: HTTPConfig{
 			Addr:              getEnvWithDefault("HTTP_ADDR", ":8080"),
 			ShutdownTimeout:   shutdownTimeout,
@@ -104,6 +154,16 @@ func Load() (*Config, error) {
 			ConnectTimeout:  connectTimeout,
 			QueryTimeout:    queryTimeout,
 			MaxConnLifetime: maxConnLifetime,
+		},
+		Positions: PositionsConfig{
+			CheckInterval: checkInterval,
+			StaleAfter:    staleAfter,
+			Workers:       workers,
+			QueueSize:     queueSize,
+		},
+		Push: PushConfig{
+			HTTPURL:        getEnvWithDefault("PUSH_HTTP_URL", "http://localhost:8090"),
+			RequestTimeout: pushTimeout,
 		},
 	}, nil
 }
@@ -137,4 +197,19 @@ func getEnvInt32(key string, defaultVal int32) (int32, error) {
 		return 0, fmt.Errorf("invalid integer for environment variable %s: %w", key, err)
 	}
 	return int32(intVal), nil
+}
+
+func getEnvPositiveInt(key string, defaultVal int) (int, error) {
+	val := os.Getenv(key)
+	if val == "" {
+		return defaultVal, nil
+	}
+	intVal, err := strconv.Atoi(val)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer for environment variable %s: %w", key, err)
+	}
+	if intVal <= 0 {
+		return 0, fmt.Errorf("%s must be positive", key)
+	}
+	return intVal, nil
 }
