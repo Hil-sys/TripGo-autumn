@@ -2,7 +2,9 @@ package positions
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -283,6 +285,25 @@ func (w *Worker) processTask(ctx context.Context, t task) {
 	defer cancel()
 
 	start := time.Now()
+	defer func() {
+		if rec := recover(); rec != nil {
+			duration := time.Since(start).Seconds()
+			stack := string(debug.Stack())
+			span.RecordError(fmt.Errorf("panic: %v", rec))
+			span.SetStatus(codes.Error, "panic")
+			w.recordPositionRequest(taskCtx, resultError)
+			w.recordPositionRequestDuration(taskCtx, resultError, duration)
+			if w.logger != nil {
+				w.logger.ErrorContext(taskCtx, "panic while processing position task",
+					slog.Any("panic", rec),
+					slog.String("stack", stack),
+					slog.String("trip_id", t.tripID),
+					slog.String("driver_id", t.driverID),
+				)
+			}
+		}
+	}()
+
 	err := w.pushClient.RequestPosition(reqCtx, t.driverID, t.tripID)
 	duration := time.Since(start).Seconds()
 

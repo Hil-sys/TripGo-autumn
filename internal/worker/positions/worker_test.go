@@ -1,8 +1,10 @@
 package positions_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -466,4 +468,120 @@ func TestWorker_GracefulShutdownDrainsQueue(t *testing.T) {
 	assert.Equal(t, int64(0), w.ActiveWorkers())
 	assert.Equal(t, int64(0), w.QueueSize())
 	require.Equal(t, 0, len(metrics.reqCh)-3)
+}
+
+func TestWorker_PanicDoesNotCrashWorker(t *testing.T) {
+	t.Parallel()
+
+	const (
+		panicTripID = "panic-trip"
+		okTripID    = "ok-trip"
+	)
+
+	ticker := newFakeTicker()
+	metrics := newFakeMetrics()
+	repo := &stubRepo{
+		trips: []model.StaleTrip{
+			{TripID: panicTripID, DriverID: "d1"},
+			{TripID: okTripID, DriverID: "d2"},
+		},
+	}
+
+	var mu sync.Mutex
+	var called []string
+	var panickedOnce atomic.Bool
+
+	push := &funcPushClient{
+		fn: func(_ context.Context, _, tripID string) error {
+			mu.Lock()
+			called = append(called, tripID)
+			mu.Unlock()
+
+			if tripID == panicTripID && panickedOnce.CompareAndSwap(false, true) {
+				panic("push client panicked")
+			}
+			return nil
+		},
+	}
+
+	var logBuf bytes.Buffer
+	var logMu sync.Mutex
+	logger := slog.New(slog.NewJSONHandler(&lockedWriter{mu: &logMu, w: &logBuf}, &slog.HandlerOptions{
+		Level: slog.LevelError,
+	}))
+
+	w := positions.NewWithTicker(
+		positions.Config{
+			CheckInterval: time.Minute,
+			StaleAfter:    time.Minute,
+			Workers:       1,
+			QueueSize:     10,
+			PushTimeout:   time.Second,
+		},
+		repo,
+		push,
+		metrics,
+		logger,
+		func(_ time.Duration) positions.Ticker { return ticker },
+	)
+
+	w.Start()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		w.Stop(ctx)
+	}()
+
+	ticker.Tick()
+	metrics.waitStale(t, 2)
+	metrics.waitReq(t, 2)
+
+	require.Eventually(t, func() bool {
+		return w.ActiveWorkers() == 0
+	}, time.Second, time.Millisecond)
+
+	metrics.mu.Lock()
+	assert.Equal(t, 2, metrics.staleChecks["queued"])
+	assert.Equal(t, 1, metrics.pushRequests["error"])
+	assert.Equal(t, 1, metrics.pushRequests["success"])
+	metrics.mu.Unlock()
+
+	logMu.Lock()
+	logOutput := logBuf.String()
+	logMu.Unlock()
+	assert.Contains(t, logOutput, `"level":"ERROR"`)
+	assert.Contains(t, logOutput, "push client panicked")
+	assert.Contains(t, logOutput, `"stack"`)
+
+	// Повторная постановка той же поездки после паники: должна уйти в очередь (не duplicate) и дойти до клиента.
+	repo.setTrips([]model.StaleTrip{{TripID: panicTripID, DriverID: "d1"}})
+	ticker.Tick()
+	metrics.waitStale(t, 1)
+	metrics.waitReq(t, 1)
+
+	require.Eventually(t, func() bool {
+		return w.ActiveWorkers() == 0
+	}, time.Second, time.Millisecond)
+
+	metrics.mu.Lock()
+	assert.Equal(t, 3, metrics.staleChecks["queued"])
+	assert.Equal(t, 0, metrics.staleChecks["duplicate"])
+	assert.Equal(t, 1, metrics.pushRequests["error"])
+	assert.Equal(t, 2, metrics.pushRequests["success"])
+	metrics.mu.Unlock()
+
+	mu.Lock()
+	assert.Equal(t, []string{panicTripID, okTripID, panicTripID}, called)
+	mu.Unlock()
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
