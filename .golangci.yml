@@ -19,7 +19,7 @@ issues:
 linters:
   default: none
   enable:
-    - depguard        # правила зависимостей между слоями, см. лабораторную работу 2
+    - depguard        # правила зависимостей между слоями
     - errcheck
     - forbidigo
     - gochecknoinits

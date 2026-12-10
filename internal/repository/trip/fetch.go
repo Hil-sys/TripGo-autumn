@@ -158,3 +158,25 @@ func (r *Repository) CountActiveTrips(ctx context.Context) (int64, error) {
 
 	return count, nil
 }
+
+func (r *Repository) IsCommandProcessed(ctx context.Context, commandID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	q := r.txManager.GetQueryer(ctx)
+
+	query, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
+		Select("EXISTS(SELECT 1 FROM processed_commands WHERE command_id = ?)").
+		ToSql()
+	if err != nil {
+		return false, fmt.Errorf("build check processed command sql: %w", err)
+	}
+
+	var exists bool
+	if err := q.QueryRow(ctx, query, commandID).Scan(&exists); err != nil {
+		return false, fmt.Errorf("scan processed command exists: %w", err)
+	}
+	_ = args
+
+	return exists, nil
+}

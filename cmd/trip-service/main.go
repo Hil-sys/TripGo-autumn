@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -13,12 +14,20 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	grpchealth "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/reflection"
 
 	"github.com/Hil-sys/TripGo-autumn/internal/config"
+	"github.com/Hil-sys/TripGo-autumn/internal/consumer/tripcommands"
 	domain "github.com/Hil-sys/TripGo-autumn/internal/domain/trip"
 	pushgateway "github.com/Hil-sys/TripGo-autumn/internal/gateway/push"
 	"github.com/Hil-sys/TripGo-autumn/internal/generated"
+	tripv1 "github.com/Hil-sys/TripGo-autumn/internal/generated/trip/v1"
+	tripgrpc "github.com/Hil-sys/TripGo-autumn/internal/grpc/trip"
 	httpserver "github.com/Hil-sys/TripGo-autumn/internal/http"
 	"github.com/Hil-sys/TripGo-autumn/internal/http/domainerror"
 	"github.com/Hil-sys/TripGo-autumn/internal/http/middleware"
@@ -28,12 +37,14 @@ import (
 	finishhandler "github.com/Hil-sys/TripGo-autumn/internal/http/trip/finish"
 	gethandler "github.com/Hil-sys/TripGo-autumn/internal/http/trip/get"
 	listposhandler "github.com/Hil-sys/TripGo-autumn/internal/http/trip/listpositions"
+	kafkainfra "github.com/Hil-sys/TripGo-autumn/internal/infra/kafka"
 	"github.com/Hil-sys/TripGo-autumn/internal/infra/postgres"
 	"github.com/Hil-sys/TripGo-autumn/internal/infra/postgres/transaction"
 	"github.com/Hil-sys/TripGo-autumn/internal/infra/telemetry"
 	triprepo "github.com/Hil-sys/TripGo-autumn/internal/repository/trip"
 	addposuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/addposition"
 	createuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/create"
+	createbycmduc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/createbycommand"
 	finishuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/finish"
 	getuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/get"
 	listposuc "github.com/Hil-sys/TripGo-autumn/internal/usecase/trip/listpositions"
@@ -100,7 +111,12 @@ func run() error {
 		logger.WarnContext(ctx, "failed to register active trips metric", slog.Any("error", err))
 	}
 
-	pushClient := pushgateway.NewClient(cfg.Push.HTTPURL, cfg.Push.RequestTimeout)
+	pushClient, err := pushgateway.NewGRPCClient(cfg.Push.GRPCAddr, metrics, logger)
+	if err != nil {
+		return fmt.Errorf("create push grpc client: %w", err)
+	}
+
+	kafkaProducer := kafkainfra.NewProducer(cfg.Kafka.Brokers, cfg.Kafka.EventsTopic, cfg.Kafka.DLQTopic, metrics)
 
 	posWorker := posworker.New(
 		posworker.Config{
@@ -124,9 +140,17 @@ func run() error {
 
 	createUseCase := createuc.New(repo, txManager, logger)
 	getUseCase := getuc.New(repo)
-	finishUseCase := finishuc.New(repo, txManager, logger)
+	finishUseCase := finishuc.New(repo, txManager, logger).WithEventPublisher(kafkaProducer)
 	addPosUseCase := addposuc.New(repo, txManager, posWorker)
 	listPosUseCase := listposuc.New(repo)
+	createByCmdUseCase := createbycmduc.New(repo, txManager, logger)
+
+	cmdHandler := tripcommands.NewHandler(createByCmdUseCase, kafkaProducer, metrics, logger)
+	kafkaConsumer := kafkainfra.NewConsumer(cfg.Kafka.Brokers, cfg.Kafka.ConsumerGroup, cfg.Kafka.CommandsTopic, 4, cmdHandler, logger)
+	if err := metrics.RegisterConsumerLag(kafkaConsumer.Lag); err != nil {
+		logger.WarnContext(ctx, "failed to register consumer lag metric", slog.Any("error", err))
+	}
+	kafkaConsumer.Start()
 
 	serverAdapter := httpserver.NewServer(
 		createhandler.NewHandler(createUseCase, metrics, logger),
@@ -170,20 +194,46 @@ func run() error {
 		IdleTimeout:       cfg.HTTP.IdleTimeout,
 	}
 
-	serverErr := make(chan error, 1)
+	grpcLis, err := net.Listen("tcp", cfg.GRPC.Addr)
+	if err != nil {
+		return fmt.Errorf("listen grpc %s: %w", cfg.GRPC.Addr, err)
+	}
+
+	grpcServer := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
+		grpc.UnaryInterceptor(tripgrpc.UnaryServerInterceptor(logger, metrics)),
+	)
+	tripv1.RegisterTripServiceServer(grpcServer, tripgrpc.NewServer(
+		createUseCase,
+		getUseCase,
+		finishUseCase,
+		addPosUseCase,
+		listPosUseCase,
+		metrics,
+		logger,
+	))
+	healthSrv := health.NewServer()
+	healthSrv.SetServingStatus("", grpchealth.HealthCheckResponse_SERVING)
+	grpchealth.RegisterHealthServer(grpcServer, healthSrv)
+	reflection.Register(grpcServer)
+
+	serverErr := make(chan error, 2)
 	go func() {
 		logger.InfoContext(ctx, "starting http server", slog.String("addr", cfg.HTTP.Addr))
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}
 	}()
+	go func() {
+		logger.InfoContext(ctx, "starting grpc server", slog.String("addr", cfg.GRPC.Addr))
+		if err := grpcServer.Serve(grpcLis); err != nil {
+			serverErr <- err
+		}
+	}()
 
 	select {
 	case err := <-serverErr:
-		logger.Error("http server crashed", slog.Any("error", err))
-		posWorker.Stop(context.Background())
-		pushClient.Close()
-		return fmt.Errorf("http server crashed: %w", err)
+		logger.Error("server crashed", slog.Any("error", err))
 	case <-ctx.Done():
 		logger.Info("shutting down service gracefully")
 	}
@@ -191,12 +241,29 @@ func run() error {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
 	defer shutdownCancel()
 
-	// Порядок остановки: 1. HTTP-сервер -> 2-3. Сканер и воркеры -> 4. HTTP-клиент и пул БД
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
-		logger.Error("server forced to shutdown", slog.Any("error", err))
+		logger.Error("http server forced to shutdown", slog.Any("error", err))
+	}
+
+	grpcDone := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(grpcDone)
+	}()
+	select {
+	case <-grpcDone:
+	case <-shutdownCtx.Done():
+		grpcServer.Stop()
+		<-grpcDone
 	}
 
 	posWorker.Stop(shutdownCtx)
+	if err := kafkaConsumer.Stop(); err != nil {
+		logger.Error("kafka consumer stop error", slog.Any("error", err))
+	}
+	if err := kafkaProducer.Close(); err != nil {
+		logger.Error("kafka producer close error", slog.Any("error", err))
+	}
 	pushClient.Close()
 	pool.Close()
 

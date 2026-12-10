@@ -16,6 +16,7 @@ type Usecase struct {
 	repo      tripRepository
 	txManager txManager
 	logger    *slog.Logger
+	publisher eventPublisher
 }
 
 func New(repo tripRepository, tm txManager, logger *slog.Logger) *Usecase {
@@ -24,6 +25,11 @@ func New(repo tripRepository, tm txManager, logger *slog.Logger) *Usecase {
 		txManager: tm,
 		logger:    logger,
 	}
+}
+
+func (u *Usecase) WithEventPublisher(pub eventPublisher) *Usecase {
+	u.publisher = pub
+	return u
 }
 
 func (u *Usecase) Execute(ctx context.Context, id string) (model.Trip, error) {
@@ -81,6 +87,15 @@ func (u *Usecase) Execute(ctx context.Context, id string) (model.Trip, error) {
 			slog.String("user_id", completedTrip.UserID),
 			slog.String("driver_id", completedTrip.DriverID),
 		)
+	}
+
+	if u.publisher != nil {
+		if err := u.publisher.PublishTripCompleted(ctx, completedTrip); err != nil && u.logger != nil {
+			u.logger.ErrorContext(ctx, "failed to publish trip completed event",
+				slog.String("trip_id", completedTrip.ID),
+				slog.Any("error", err),
+			)
+		}
 	}
 
 	return completedTrip, nil
