@@ -70,8 +70,13 @@ func matchRoute(path string) string {
 		if len(parts) == 1 && parts[0] != "" {
 			return "/api/v1/trips/{tripId}"
 		}
-		if len(parts) == 2 && parts[1] == "finish" {
-			return "/api/v1/trips/{tripId}/finish"
+		if len(parts) == 2 && parts[0] != "" {
+			switch parts[1] {
+			case "finish":
+				return "/api/v1/trips/{tripId}/finish"
+			case "positions":
+				return "/api/v1/trips/{tripId}/positions"
+			}
 		}
 	}
 	return "unmatched"

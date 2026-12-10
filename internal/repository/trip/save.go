@@ -13,8 +13,6 @@ import (
 	"github.com/Hil-sys/TripGo-autumn/internal/model"
 )
 
-// SaveTrip выполняет вставку новой поездки в таблицу trips.
-// SQL-спаны и метрики создаются автоматически через otelpgx.
 func (r *Repository) SaveTrip(ctx context.Context, t *model.Trip) error {
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
@@ -45,7 +43,6 @@ func (r *Repository) SaveTrip(ctx context.Context, t *model.Trip) error {
 	return nil
 }
 
-// SaveStatusHistory записывает переход статуса в журнал trip_status_history.
 func (r *Repository) SaveStatusHistory(ctx context.Context, tripID string, fromStatus *string, toStatus string) error {
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
@@ -68,7 +65,6 @@ func (r *Repository) SaveStatusHistory(ctx context.Context, tripID string, fromS
 	return nil
 }
 
-// UpdateFinishedStatus фиксирует статус completed и время завершения.
 func (r *Repository) UpdateFinishedStatus(ctx context.Context, id string, finishedAt time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
@@ -88,6 +84,53 @@ func (r *Repository) UpdateFinishedStatus(ctx context.Context, id string, finish
 
 	if _, err := q.Exec(ctx, query, args...); err != nil {
 		return fmt.Errorf("execute update trip: %w", err)
+	}
+
+	return nil
+}
+
+func (r *Repository) SavePosition(ctx context.Context, pos *model.TripPosition) error {
+	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	q := r.txManager.GetQueryer(ctx)
+
+	query, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
+		Insert("trip_positions").
+		Columns("trip_id", "latitude", "longitude", "recorded_at").
+		Values(pos.TripID, pos.Coordinates.Latitude, pos.Coordinates.Longitude, pos.RecordedAt).
+		Suffix("RETURNING id").
+		ToSql()
+	if err != nil {
+		return fmt.Errorf("build insert position sql: %w", err)
+	}
+
+	if err := q.QueryRow(ctx, query, args...).Scan(&pos.ID); err != nil {
+		return fmt.Errorf("execute insert position: %w", err)
+	}
+
+	return nil
+}
+
+func (r *Repository) UpdateLastPositionAt(ctx context.Context, tripID string, recordedAt time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	q := r.txManager.GetQueryer(ctx)
+
+	query, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
+		Update("trips").
+		Set("last_position_at", recordedAt).
+		Set("updated_at", sq.Expr("now()")).
+		Where(sq.Eq{"id": tripID}).
+		Where(sq.Expr("(last_position_at IS NULL OR last_position_at < ?)", recordedAt)).
+		ToSql()
+	if err != nil {
+		return fmt.Errorf("build update last_position_at sql: %w", err)
+	}
+
+	if _, err := q.Exec(ctx, query, args...); err != nil {
+		return fmt.Errorf("execute update last_position_at: %w", err)
 	}
 
 	return nil

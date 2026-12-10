@@ -18,6 +18,7 @@ type dbTripRow struct {
 	Status         string
 	StartedAt      time.Time
 	FinishedAt     *time.Time
+	LastPositionAt *time.Time
 }
 
 func toModelTrip(row dbTripRow) model.Trip {
@@ -33,9 +34,30 @@ func toModelTrip(row dbTripRow) model.Trip {
 			Latitude:  row.EndLatitude,
 			Longitude: row.EndLongitude,
 		},
-		Price:      row.Price,
-		Status:     row.Status,
-		StartedAt:  row.StartedAt,
-		FinishedAt: row.FinishedAt,
+		Price:          row.Price,
+		Status:         row.Status,
+		StartedAt:      row.StartedAt,
+		FinishedAt:     row.FinishedAt,
+		LastPositionAt: row.LastPositionAt,
+	}
+}
+
+type dbPositionRow struct {
+	ID         int64
+	TripID     string
+	Latitude   float64
+	Longitude  float64
+	RecordedAt time.Time
+}
+
+func toModelPosition(row dbPositionRow) model.TripPosition {
+	return model.TripPosition{
+		ID:     row.ID,
+		TripID: row.TripID,
+		Coordinates: model.Point{
+			Latitude:  row.Latitude,
+			Longitude: row.Longitude,
+		},
+		RecordedAt: row.RecordedAt,
 	}
 }
