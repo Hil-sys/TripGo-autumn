@@ -70,7 +70,14 @@ make build            # Компиляция бинарника в bin/trip-serv
 | `POSITION_WORKERS` | Размер пула воркеров опроса координат | `4` |
 | `POSITION_QUEUE_SIZE` | Ёмкость ограниченной очереди задач на опрос | `100` |
 | `PUSH_HTTP_URL` | Адрес Push Service | `http://localhost:8090` |
+| `PUSH_GRPC_ADDR` | gRPC-адрес Push Service | `localhost:9090` |
 | `PUSH_REQUEST_TIMEOUT` | Таймаут одного запроса в Push Service | `1s` |
+| `GRPC_ADDR` | Адрес gRPC-сервера | `:9091` |
+| `BROKER_BROKERS` | Адреса брокеров Kafka / Redpanda | `localhost:19092` |
+| `TRIP_EVENTS_TOPIC` | Топик исходящих событий | `trip.events.v1` |
+| `TRIP_COMMANDS_TOPIC` | Топик входящих команд | `trip.commands.v1` |
+| `TRIP_COMMANDS_DLQ_TOPIC` | Топик DLQ для битых/ошибочных команд | `trip.commands.v1.dlq` |
+| `CONSUMER_GROUP` | Имя consumer-группы | `trip-service` |
 
 ---
 
@@ -142,3 +149,21 @@ make build            # Компиляция бинарника в bin/trip-serv
   2. сканер останавливается, канал очереди безопасно закрывается;
   3. воркеры дорабатывают задачи из очереди в пределах `SHUTDOWN_TIMEOUT`;
   4. закрываются idle-соединения HTTP-клиента Push Service и пул PostgreSQL.
+
+---
+
+## gRPC и события (Kafka / Redpanda)
+
+### gRPC-сервер (`tripgo.trip.v1.TripService`)
+Работает параллельно с HTTP-сервером на `GRPC_ADDR` (по умолчанию `:9091`), использует те же usecase-ы, оснащён `otelgrpc` (трассировка), interceptor-ами (`recover`, логирование, `rpc.server.duration`), `grpc_health_v1` и gRPC reflection.
+* Методы: `CreateTrip`, `GetTrip`, `FinishTrip`, `AddPosition`, `ListPositions`.
+* Маппинг ошибок: `ValidationError` → `INVALID_ARGUMENT`, `ErrTripNotFound` → `NOT_FOUND`, `ErrTripCompleted` → `FAILED_PRECONDITION`, `ErrDriverBusy` → `ALREADY_EXISTS`, прочие → `INTERNAL`.
+* Push Service переведён на gRPC (`PUSH_GRPC_ADDR`) за прежним интерфейсом `pushClient`; при генерации `make generate` используется `protoc` + `protoc-gen-go` + `protoc-gen-go-grpc`.
+
+### Топики, ключи и заголовки
+* **`trip.events.v1` (`TripCompletedEvent`):** публикуется при завершении поездки. Ключ — `trip_id`. Заголовки: `event_type=trip.completed`, `event_id` (совпадает с полем в JSON), `content-type: application/json`.
+* **`trip.commands.v1` (`CreateTripCommand`):** читается consumer-группой `trip-service` с ручным коммитом offset после обработки; партиции обрабатываются параллельно с сохранением порядка внутри партиции. Ключ — `driver_id`. Идемпотентность обеспечивается вставкой `command_id` в таблицу `processed_commands` в одной транзакции с созданием поездки.
+* **`trip.commands.v1.dlq`:** при невалидном JSON/полях или ошибке выполнения команды сообщение перекладывается в DLQ с заголовками `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset`, `dlq.occurred_at`, после чего offset исходной партиции коммитится (партиция не блокируется).
+
+### Где может потеряться событие
+Публикация `TripCompletedEvent` выполняется **после** коммита транзакции завершения поездки. Если брокер в этот момент недоступен или сервис упадёт между `Commit` в БД и `WriteMessages` в Kafka, поездка уже останется в статусе `completed`, а событие потеряется (ошибка пишется в лог `Error` и в `tripgo.events.published{result="error"}`, клиент всё равно получает успешный ответ). Надёжную доставку без потерь решает шаблон Transactional Outbox.
