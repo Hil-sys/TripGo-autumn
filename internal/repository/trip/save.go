@@ -135,3 +135,27 @@ func (r *Repository) UpdateLastPositionAt(ctx context.Context, tripID string, re
 
 	return nil
 }
+
+func (r *Repository) SaveProcessedCommand(ctx context.Context, commandID, tripID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	q := r.txManager.GetQueryer(ctx)
+
+	query, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
+		Insert("processed_commands").
+		Columns("command_id", "trip_id").
+		Values(commandID, tripID).
+		Suffix("ON CONFLICT (command_id) DO NOTHING").
+		ToSql()
+	if err != nil {
+		return false, fmt.Errorf("build insert processed command sql: %w", err)
+	}
+
+	tag, err := q.Exec(ctx, query, args...)
+	if err != nil {
+		return false, fmt.Errorf("execute insert processed command: %w", err)
+	}
+
+	return tag.RowsAffected() > 0, nil
+}
