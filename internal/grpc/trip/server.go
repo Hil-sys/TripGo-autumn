@@ -122,6 +122,9 @@ func (s *Server) AddPosition(ctx context.Context, req *tripv1.AddPositionRequest
 	if req.GetCoordinates() == nil || req.GetRecordedAt() == nil {
 		return nil, status.Error(codes.InvalidArgument, "coordinates and recorded_at are required")
 	}
+	if err := req.GetRecordedAt().CheckValid(); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid recorded_at: "+err.Error())
+	}
 
 	pos, err := s.addPositionUC.Execute(ctx, addposuc.Input{
 		TripID:      req.GetTripId(),

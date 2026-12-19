@@ -187,3 +187,38 @@ func TestProtoConversions_NilAndZeroTimes(t *testing.T) {
 	assert.Equal(t, model.Point{}, fromProtoCoordinates(nil))
 	assert.True(t, fromProtoTimestamp(nil).IsZero())
 }
+
+func TestServer_AddPosition_InvalidTimestamp(t *testing.T) {
+	t.Parallel()
+
+	srv := NewServer(
+		nil, nil, nil,
+		&stubAddPosUC{fn: func(_ context.Context, _ addposuc.Input) (model.TripPosition, error) {
+			t.Fatal("addPositionUC must not be called for invalid timestamp")
+			return model.TripPosition{}, nil
+		}},
+		nil, nil, nil,
+	)
+
+	tests := []struct {
+		name string
+		ts   *timestamppb.Timestamp
+	}{
+		{"negative nanos", &timestamppb.Timestamp{Seconds: 100, Nanos: -1}},
+		{"nanos >= 1e9", &timestamppb.Timestamp{Seconds: 100, Nanos: 1_500_000_000}},
+		{"seconds out of range", &timestamppb.Timestamp{Seconds: 253402300800, Nanos: 0}},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := srv.AddPosition(context.Background(), &tripv1.AddPositionRequest{
+				TripId:      uuid.NewString(),
+				Coordinates: &tripv1.Coordinates{Latitude: 59.93, Longitude: 30.31},
+				RecordedAt:  tt.ts,
+			})
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+	}
+}
