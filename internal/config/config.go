@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -12,9 +13,11 @@ type Config struct {
 	OtelEndpoint          string
 	DeploymentEnvironment string
 	HTTP                  HTTPConfig
+	GRPC                  GRPCConfig
 	Database              DatabaseConfig
 	Positions             PositionsConfig
 	Push                  PushConfig
+	Kafka                 KafkaConfig
 }
 
 type HTTPConfig struct {
@@ -24,6 +27,10 @@ type HTTPConfig struct {
 	ReadHeaderTimeout time.Duration
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
+}
+
+type GRPCConfig struct {
+	Addr string
 }
 
 type DatabaseConfig struct {
@@ -44,7 +51,16 @@ type PositionsConfig struct {
 
 type PushConfig struct {
 	HTTPURL        string
+	GRPCAddr       string
 	RequestTimeout time.Duration
+}
+
+type KafkaConfig struct {
+	Brokers       []string
+	EventsTopic   string
+	CommandsTopic string
+	DLQTopic      string
+	ConsumerGroup string
 }
 
 func Load() (*Config, error) {
@@ -135,6 +151,14 @@ func Load() (*Config, error) {
 		otelEndpoint = os.Getenv("OTEL_ENDPOINT")
 	}
 
+	brokersRaw := getEnvWithDefault("BROKER_BROKERS", "localhost:19092")
+	var brokers []string
+	for _, b := range strings.Split(brokersRaw, ",") {
+		if trimmed := strings.TrimSpace(b); trimmed != "" {
+			brokers = append(brokers, trimmed)
+		}
+	}
+
 	return &Config{
 		LogLevel:              getEnvWithDefault("LOG_LEVEL", "info"),
 		OtelEndpoint:          otelEndpoint,
@@ -146,6 +170,9 @@ func Load() (*Config, error) {
 			ReadHeaderTimeout: httpReadHeaderTimeout,
 			WriteTimeout:      httpWriteTimeout,
 			IdleTimeout:       httpIdleTimeout,
+		},
+		GRPC: GRPCConfig{
+			Addr: getEnvWithDefault("GRPC_ADDR", ":9091"),
 		},
 		Database: DatabaseConfig{
 			URL:             dbURL,
@@ -163,7 +190,15 @@ func Load() (*Config, error) {
 		},
 		Push: PushConfig{
 			HTTPURL:        getEnvWithDefault("PUSH_HTTP_URL", "http://localhost:8090"),
+			GRPCAddr:       getEnvWithDefault("PUSH_GRPC_ADDR", "localhost:9090"),
 			RequestTimeout: pushTimeout,
+		},
+		Kafka: KafkaConfig{
+			Brokers:       brokers,
+			EventsTopic:   getEnvWithDefault("TRIP_EVENTS_TOPIC", "trip.events.v1"),
+			CommandsTopic: getEnvWithDefault("TRIP_COMMANDS_TOPIC", "trip.commands.v1"),
+			DLQTopic:      getEnvWithDefault("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq"),
+			ConsumerGroup: getEnvWithDefault("CONSUMER_GROUP", "trip-service"),
 		},
 	}, nil
 }
