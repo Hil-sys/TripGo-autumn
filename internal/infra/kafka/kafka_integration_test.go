@@ -73,7 +73,11 @@ func TestKafkaConsumer_Integration_CreatesTrip(t *testing.T) {
 	handler := tripcommands.NewHandler(uc, producer, nil, nil)
 	consumer := kafkainfra.NewConsumer(brokers, "trip-service-it-"+uuid.NewString(), topic, 1, handler, nil)
 	consumer.Start()
-	defer func() { _ = consumer.Stop() }()
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopCancel()
+		_ = consumer.Stop(stopCtx)
+	}()
 
 	writer := &kafka.Writer{
 		Addr:     kafka.TCP(brokers...),

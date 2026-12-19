@@ -180,3 +180,16 @@ func (r *Repository) IsCommandProcessed(ctx context.Context, commandID string) (
 
 	return exists, nil
 }
+
+func (r *Repository) LockCommand(ctx context.Context, commandID string) error {
+	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	q := r.txManager.GetQueryer(ctx)
+
+	if _, err := q.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", commandID); err != nil {
+		return fmt.Errorf("acquire command advisory lock: %w", err)
+	}
+
+	return nil
+}

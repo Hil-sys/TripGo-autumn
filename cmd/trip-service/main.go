@@ -258,7 +258,7 @@ func run() error {
 	}
 
 	posWorker.Stop(shutdownCtx)
-	if err := kafkaConsumer.Stop(); err != nil {
+	if err := kafkaConsumer.Stop(shutdownCtx); err != nil {
 		logger.Error("kafka consumer stop error", slog.Any("error", err))
 	}
 	if err := kafkaProducer.Close(); err != nil {

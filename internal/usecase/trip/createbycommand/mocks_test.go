@@ -56,6 +56,20 @@ func (mr *MocktripRepositoryMockRecorder) IsCommandProcessed(ctx, commandID any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsCommandProcessed", reflect.TypeOf((*MocktripRepository)(nil).IsCommandProcessed), ctx, commandID)
 }
 
+// LockCommand mocks base method.
+func (m *MocktripRepository) LockCommand(ctx context.Context, commandID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockCommand", ctx, commandID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// LockCommand indicates an expected call of LockCommand.
+func (mr *MocktripRepositoryMockRecorder) LockCommand(ctx, commandID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockCommand", reflect.TypeOf((*MocktripRepository)(nil).LockCommand), ctx, commandID)
+}
+
 // SaveProcessedCommand mocks base method.
 func (m *MocktripRepository) SaveProcessedCommand(ctx context.Context, commandID, tripID string) (bool, error) {
 	m.ctrl.T.Helper()

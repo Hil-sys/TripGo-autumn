@@ -9,6 +9,7 @@ import (
 
 type (
 	tripRepository interface {
+		LockCommand(ctx context.Context, commandID string) error
 		IsCommandProcessed(ctx context.Context, commandID string) (bool, error)
 		SaveTrip(ctx context.Context, trip *model.Trip) error
 		SaveStatusHistory(ctx context.Context, tripID string, fromStatus *string, toStatus string) error

@@ -41,6 +41,7 @@ func TestUsecase_Execute(t *testing.T) {
 		tm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
 			return fn(ctx)
 		})
+		repo.EXPECT().LockCommand(gomock.Any(), cmdID).Return(nil)
 		repo.EXPECT().IsCommandProcessed(gomock.Any(), cmdID).Return(false, nil)
 		repo.EXPECT().SaveTrip(gomock.Any(), gomock.Any()).Return(nil)
 		repo.EXPECT().SaveStatusHistory(gomock.Any(), gomock.Any(), nil, string(domain.StatusActive)).Return(nil)
@@ -64,6 +65,7 @@ func TestUsecase_Execute(t *testing.T) {
 		tm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
 			return fn(ctx)
 		})
+		repo.EXPECT().LockCommand(gomock.Any(), cmdID).Return(nil)
 		repo.EXPECT().IsCommandProcessed(gomock.Any(), cmdID).Return(true, nil)
 
 		uc := usecase.New(repo, tm, nil)
@@ -83,9 +85,9 @@ func TestUsecase_Execute(t *testing.T) {
 		tm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
 			return fn(ctx)
 		})
+		repo.EXPECT().LockCommand(gomock.Any(), cmdID).Return(nil)
 		repo.EXPECT().IsCommandProcessed(gomock.Any(), cmdID).Return(false, nil)
 		repo.EXPECT().SaveTrip(gomock.Any(), gomock.Any()).Return(domain.ErrDriverBusy)
-		repo.EXPECT().IsCommandProcessed(gomock.Any(), cmdID).Return(false, nil)
 
 		uc := usecase.New(repo, tm, nil)
 		_, created, err := uc.Execute(context.Background(), validInput)

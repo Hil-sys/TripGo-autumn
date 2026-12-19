@@ -53,7 +53,7 @@ func TestBuildDLQMessage(t *testing.T) {
 
 	now := time.Date(2026, 8, 24, 12, 20, 0, 0, time.UTC)
 	orig := kafka.Message{
-		Topic:     "trip.commands.v1",
+		Topic:     testCommandsTopic,
 		Partition: 2,
 		Offset:    15,
 		Key:       []byte("driver-1"),
@@ -72,7 +72,7 @@ func TestBuildDLQMessage(t *testing.T) {
 	assert.Equal(t, "application/json", headerMap["content-type"])
 	assert.Equal(t, "validation_failed", headerMap["dlq.reason"])
 	assert.Equal(t, "price is required", headerMap["dlq.error"])
-	assert.Equal(t, "trip.commands.v1", headerMap["dlq.original_topic"])
+	assert.Equal(t, testCommandsTopic, headerMap["dlq.original_topic"])
 	assert.Equal(t, "2", headerMap["dlq.original_partition"])
 	assert.Equal(t, "15", headerMap["dlq.original_offset"])
 	assert.Equal(t, "2026-08-24T12:20:00Z", headerMap["dlq.occurred_at"])

@@ -78,6 +78,10 @@ func (u *Usecase) Execute(ctx context.Context, input Input) (model.Trip, bool, e
 	}
 
 	err = u.txManager.Do(ctx, func(txCtx context.Context) error {
+		if err := u.repo.LockCommand(txCtx, input.CommandID); err != nil {
+			return fmt.Errorf("lock command: %w", err)
+		}
+
 		processed, err := u.repo.IsCommandProcessed(txCtx, input.CommandID)
 		if err != nil {
 			return fmt.Errorf("check processed command: %w", err)
@@ -87,12 +91,6 @@ func (u *Usecase) Execute(ctx context.Context, input Input) (model.Trip, bool, e
 		}
 
 		if err := u.repo.SaveTrip(txCtx, &trip); err != nil {
-			if errors.Is(err, domain.ErrDriverBusy) {
-				alreadyProcessed, checkErr := u.repo.IsCommandProcessed(txCtx, input.CommandID)
-				if checkErr == nil && alreadyProcessed {
-					return errDuplicateCommand
-				}
-			}
 			return fmt.Errorf("save trip: %w", err)
 		}
 
