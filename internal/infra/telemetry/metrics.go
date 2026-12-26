@@ -23,6 +23,11 @@ type Metrics struct {
 	StaleChecks        metricApi.Int64Counter
 	PositionRequests   metricApi.Int64Counter
 	PositionRequestDur metricApi.Float64Histogram
+	RPCServerDuration  metricApi.Float64Histogram
+	RPCClientDuration  metricApi.Float64Histogram
+	MessagingPubDur    metricApi.Float64Histogram
+	EventsPublished    metricApi.Int64Counter
+	CommandsConsumed   metricApi.Int64Counter
 }
 
 func InitMeter(ctx context.Context, endpoint, serviceName, serviceVersion, deploymentEnv string) (*Metrics, func(context.Context) error, error) {
@@ -133,6 +138,51 @@ func InitMeter(ctx context.Context, endpoint, serviceName, serviceVersion, deplo
 		return nil, nil, fmt.Errorf("create tripgo.position_requests.duration: %w", err)
 	}
 
+	rpcServerDuration, err := meter.Float64Histogram(
+		"rpc.server.duration",
+		metricApi.WithDescription("Duration of inbound gRPC calls"),
+		metricApi.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create rpc.server.duration: %w", err)
+	}
+
+	rpcClientDuration, err := meter.Float64Histogram(
+		"rpc.client.duration",
+		metricApi.WithDescription("Duration of outbound gRPC calls"),
+		metricApi.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create rpc.client.duration: %w", err)
+	}
+
+	messagingPubDur, err := meter.Float64Histogram(
+		"messaging.publish.duration",
+		metricApi.WithDescription("Duration of Kafka publish operations"),
+		metricApi.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create messaging.publish.duration: %w", err)
+	}
+
+	eventsPublished, err := meter.Int64Counter(
+		"tripgo.events.published",
+		metricApi.WithDescription("Total number of published events"),
+		metricApi.WithUnit("{event}"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create tripgo.events.published: %w", err)
+	}
+
+	commandsConsumed, err := meter.Int64Counter(
+		"tripgo.commands.consumed",
+		metricApi.WithDescription("Results of consumed commands"),
+		metricApi.WithUnit("{command}"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create tripgo.commands.consumed: %w", err)
+	}
+
 	metrics := &Metrics{
 		meter:              meter,
 		HTTPDuration:       httpDuration,
@@ -143,6 +193,11 @@ func InitMeter(ctx context.Context, endpoint, serviceName, serviceVersion, deplo
 		StaleChecks:        staleChecks,
 		PositionRequests:   positionRequests,
 		PositionRequestDur: positionRequestDur,
+		RPCServerDuration:  rpcServerDuration,
+		RPCClientDuration:  rpcClientDuration,
+		MessagingPubDur:    messagingPubDur,
+		EventsPublished:    eventsPublished,
+		CommandsConsumed:   commandsConsumed,
 	}
 
 	return metrics, mp.Shutdown, nil
@@ -203,6 +258,23 @@ func (m *Metrics) RegisterPositionGauges(queueSizeFn, activeWorkersFn func() int
 	}
 
 	return nil
+}
+
+func (m *Metrics) RegisterConsumerLag(lagFn func() int64) error {
+	if m == nil || m.meter == nil || lagFn == nil {
+		return nil
+	}
+
+	_, err := m.meter.Int64ObservableGauge(
+		"tripgo.consumer.lag",
+		metricApi.WithDescription("Current Kafka consumer lag"),
+		metricApi.WithUnit("{message}"),
+		metricApi.WithInt64Callback(func(_ context.Context, observer metricApi.Int64Observer) error {
+			observer.Observe(lagFn())
+			return nil
+		}),
+	)
+	return err
 }
 
 func (m *Metrics) TripCreated(ctx context.Context) {
@@ -271,6 +343,49 @@ func (m *Metrics) DecActiveRequests(ctx context.Context, method, route string) {
 		m.HTTPActiveRequests.Add(ctx, -1, metricApi.WithAttributes(
 			attribute.String("http.request.method", method),
 			attribute.String("http.route", route),
+		))
+	}
+}
+
+func (m *Metrics) RecordRPCServer(ctx context.Context, method, statusCode string, durationSeconds float64) {
+	if m != nil && m.RPCServerDuration != nil {
+		m.RPCServerDuration.Record(ctx, durationSeconds, metricApi.WithAttributes(
+			attribute.String("rpc.method", method),
+			attribute.String("rpc.grpc.status_code", statusCode),
+		))
+	}
+}
+
+func (m *Metrics) RecordRPCClient(ctx context.Context, method, statusCode string, durationSeconds float64) {
+	if m != nil && m.RPCClientDuration != nil {
+		m.RPCClientDuration.Record(ctx, durationSeconds, metricApi.WithAttributes(
+			attribute.String("rpc.method", method),
+			attribute.String("rpc.grpc.status_code", statusCode),
+		))
+	}
+}
+
+func (m *Metrics) RecordMessagingPublish(ctx context.Context, destination string, durationSeconds float64) {
+	if m != nil && m.MessagingPubDur != nil {
+		m.MessagingPubDur.Record(ctx, durationSeconds, metricApi.WithAttributes(
+			attribute.String("messaging.destination.name", destination),
+		))
+	}
+}
+
+func (m *Metrics) EventPublished(ctx context.Context, eventType, result string) {
+	if m != nil && m.EventsPublished != nil {
+		m.EventsPublished.Add(ctx, 1, metricApi.WithAttributes(
+			attribute.String("event_type", eventType),
+			attribute.String("result", result),
+		))
+	}
+}
+
+func (m *Metrics) CommandConsumed(ctx context.Context, result string) {
+	if m != nil && m.CommandsConsumed != nil {
+		m.CommandsConsumed.Add(ctx, 1, metricApi.WithAttributes(
+			attribute.String("result", result),
 		))
 	}
 }

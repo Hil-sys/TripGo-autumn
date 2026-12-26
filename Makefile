@@ -26,13 +26,27 @@ migrate:
 migrate-down:
 	goose -dir $(MIGRATIONS_DIR) postgres "$(DATABASE_URL)" down
 
-# Вся кодогенерация проекта (OpenAPI и mockgen)
+# Вся кодогенерация проекта (OpenAPI, Protobuf и mockgen)
 generate:
 	go tool oapi-codegen \
 		-generate types,chi-server \
 		-package api \
 		-o internal/generated/api.gen.go \
 		contracts/openapi/trip-service.openapi.yaml
+	protoc \
+		--plugin=protoc-gen-go=$$(go tool -n protoc-gen-go) \
+		--plugin=protoc-gen-go-grpc=$$(go tool -n protoc-gen-go-grpc) \
+		--go_out=internal/generated --go_opt=paths=source_relative \
+		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+		-I contracts/proto \
+		contracts/proto/trip/v1/trip_service.proto
+	protoc \
+		--plugin=protoc-gen-go=$$(go tool -n protoc-gen-go) \
+		--plugin=protoc-gen-go-grpc=$$(go tool -n protoc-gen-go-grpc) \
+		--go_out=internal/generated --go_opt=paths=source_relative --go_opt=Mpush/v1/push.proto=github.com/Hil-sys/TripGo-autumn/internal/generated/push/v1 \
+		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative --go-grpc_opt=Mpush/v1/push.proto=github.com/Hil-sys/TripGo-autumn/internal/generated/push/v1 \
+		-I contracts/proto \
+		contracts/proto/push/v1/push.proto
 	go generate ./...
 
 # Запуск unit-тестов с детектором гонок, повторным прогоном и печатью покрытия domain/usecase
